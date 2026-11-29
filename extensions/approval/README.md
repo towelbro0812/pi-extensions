@@ -4,7 +4,7 @@ Choose how Pi approves tool calls. **Auto** is the default unless you already ha
 
 ## Install
 
-From the repo root, run `pi install ./extensions/approval` (or `pi install .` for the full collection, not both). Run `/reload` after installation or source changes.
+From the repo root, run `pi install ./extensions/approval` for Approval only. For the full collection, see [install from GitHub](../../README.md#install). Install one or the other, not both. Run `/reload` after installation or source changes.
 
 ## Commands
 

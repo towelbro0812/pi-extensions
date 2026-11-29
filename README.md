@@ -1,4 +1,4 @@
-# towel-pi
+# pi-extensions
 
 A personal collection of independently usable Pi extensions.
 
@@ -10,10 +10,16 @@ A personal collection of independently usable Pi extensions.
 
 ## Install
 
+Install the full collection from GitHub:
+
+```bash
+pi install git:github.com/towelbro0812/pi-extensions
+```
+
 From this checkout:
 
 ```bash
-cd /path/to/PiExtensions
+cd /path/to/pi-extensions
 # All extensions
 pi install .
 

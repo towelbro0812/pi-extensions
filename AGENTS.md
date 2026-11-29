@@ -1,4 +1,4 @@
-# towel-pi
+# pi-extensions
 
 See [README.md](README.md) for the project overview and extension usage.
 
