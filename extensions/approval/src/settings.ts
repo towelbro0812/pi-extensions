@@ -1,5 +1,5 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Input, SettingsList, truncateToWidth, type SettingItem } from "@earendil-works/pi-tui";
+import { fuzzyFilter, getKeybindings, getSelectPageIndex, Input, matchesKey, truncateToWidth, wrapTextWithAnsi, type SettingItem } from "@earendil-works/pi-tui";
 import {
 	DEFAULT_RISK_THRESHOLD, getConfigPaths, loadRiskThreshold, normalizeMode, persistSettings, validateRiskThreshold,
 	type ApprovalMode, type ApprovalSettings, type SettingsScope,
@@ -56,15 +56,13 @@ async function chooseAction(ctx: ExtensionContext, draft: SettingsDraft): Promis
 			},
 			{ id: "thinking", label: "Review thinking", currentValue: "Off (locked)", description: "Always off for review requests. Your main conversation's thinking level is unchanged." },
 			{ id: "model", label: "Review model", currentValue: model, description: "Follows your current model. Use Pi's /model command to change it. Only the latest two user turns are reviewed." },
-			{ id: "save", label: "Save & apply", currentValue: "Enter", values: ["Enter"], description: "Save mode and threshold, then apply the mode to this session. Esc discards all unsaved changes." },
 		];
-		const list = new SettingsList(items, items.length, {
-			label: (text, selected) => selected ? theme.bold(theme.fg("accent", text)) : theme.fg("text", text),
-			value: (text, selected) => settingValue(theme, text, selected),
-			description: (text) => theme.fg("muted", text),
-			cursor: "› ",
-			hint: (text) => theme.fg("dim", text),
-		}, (id, value) => {
+		// Keep the draft local until Enter saves; filtering never changes values.
+		let query = "";
+		let selectedIndex = 0;
+		let filtered = items;
+		const keybindings = typeof _keybindings.matches === "function" ? _keybindings : getKeybindings();
+		const changeValue = (id: string, value: string) => {
 			if (id === "mode") draft.mode = normalizeMode(value)!;
 			else if (id === "scope") draft.scope = value === "Global" ? "global" : "project";
 			else if (id === "threshold") {
@@ -77,20 +75,25 @@ async function chooseAction(ctx: ExtensionContext, draft: SettingsDraft): Promis
 				// input API so the cursor starts at the end of the prefilled value.
 				input.handleInput(String(draft.riskThreshold));
 				input.focused = focused;
-			} else if (id === "save") done(id);
-		}, () => done(undefined));
+			}
+		};
+		const updateFilter = (value: string) => {
+			query = value;
+			filtered = query ? fuzzyFilter(items, query, (item) => `${item.label} ${item.description ?? ""}`) : items;
+			selectedIndex = 0;
+		};
 		const closeInput = () => {
 			editingThreshold = false;
 			input.focused = false;
 			inputError = undefined;
-			list.updateValue("threshold", String(draft.riskThreshold));
+			items.find((item) => item.id === "threshold")!.currentValue = String(draft.riskThreshold);
 		};
 		const submitThreshold = (value: string) => {
 			try { draft.riskThreshold = parseThresholdInput(value); closeInput(); }
 			catch { inputError = "Enter a number from 0 to 100."; }
 		};
 		return {
-			capturesViewportInput: list.capturesViewportInput,
+			capturesViewportInput: true,
 			get focused() { return focused; },
 			set focused(value: boolean) { focused = value; input.focused = value && editingThreshold; },
 			render(width: number) {
@@ -104,22 +107,49 @@ async function chooseAction(ctx: ExtensionContext, draft: SettingsDraft): Promis
 				if (height >= 14 && !editingThreshold) header.push(theme.fg("dim", "Local rules · Focused review · Thinking off"));
 				const footer: string[] = [];
 				if (height >= 14 && !editingThreshold) footer.push(theme.fg("dim", `Save to: ${paths[draft.scope]}`));
-				footer.push(theme.fg("dim", editingThreshold ? "Enter apply · Esc back" : "Enter edit / save · Esc cancel"));
+				footer.push(theme.fg("dim", editingThreshold ? "Enter apply · Esc back" : "↑↓ move · ←→/Space change · type filter · Enter save · Esc cancel"));
 				const body = editingThreshold ? [
 					...input.render(contentWidth),
 					inputError ? theme.fg("error", inputError) : theme.fg("muted", "0–100 · Decimals accepted"),
 					"",
 					theme.fg("muted", "Below threshold: allow · At or above: ask"),
-				] : [...list.render(contentWidth)];
+				] : [
+					...(query ? [theme.fg("dim", `Filter: ${query}`), ""] : []),
+					...filtered.map((item, index) => {
+						const selected = index === selectedIndex;
+						const label = item.label.padEnd(16);
+						return `${selected ? "› " : "  "}${selected ? theme.bold(theme.fg("accent", label)) : theme.fg("text", label)}  ${settingValue(theme, item.currentValue, selected)}`;
+					}),
+					...(filtered.length ? ["", ...wrapTextWithAnsi(theme.fg("muted", filtered[selectedIndex].description ?? ""), contentWidth)]
+						: [theme.fg("muted", "No matching settings — Backspace to clear filter")]),
+				];
 				const budget = Math.max(1, height - header.length - footer.length - 2);
-				const selected = editingThreshold ? 0 : Math.max(0, body.findIndex((line) => line.startsWith("› ")));
+				const selected = editingThreshold ? 0 : selectedIndex + (query ? 2 : 0);
 				const start = Math.max(0, selected - budget + 1);
 				return popupFrame(theme, [...header, ...body.slice(start, start + budget), ...footer], width);
 			},
-			invalidate() { list.invalidate(); input.invalidate(); },
+			invalidate() { input.invalidate(); },
 			handleInput(data: string) {
 				if (editingThreshold) input.handleInput(data);
-				else list.handleInput(data);
+				else if (keybindings.matches(data, "tui.select.cancel") || matchesKey(data, "ctrl+c")) done(undefined);
+				else if (keybindings.matches(data, "tui.select.confirm") || matchesKey(data, "ctrl+s")) done("save");
+				else {
+					const page = getSelectPageIndex(keybindings, data, selectedIndex, filtered.length, items.length);
+					if (keybindings.matches(data, "tui.select.up")) selectedIndex = (selectedIndex + filtered.length - 1) % Math.max(1, filtered.length);
+					else if (keybindings.matches(data, "tui.select.down")) selectedIndex = (selectedIndex + 1) % Math.max(1, filtered.length);
+					else if (page !== undefined) selectedIndex = page;
+					else if (matchesKey(data, "left") || matchesKey(data, "right") || data === " ") {
+						const item = filtered[selectedIndex];
+						if (item?.values?.length) {
+							const delta = matchesKey(data, "left") ? -1 : 1;
+							const index = item.values.indexOf(item.currentValue);
+							const value = item.values[(index + delta + item.values.length) % item.values.length];
+							if (item.id !== "threshold") item.currentValue = value;
+							changeValue(item.id, value);
+						}
+					} else if (matchesKey(data, "backspace")) updateFilter([...query].slice(0, -1).join(""));
+					else if (data && !/[\x00-\x1f\x7f]/.test(data)) updateFilter(query + data);
+				}
 				tui.requestRender();
 			},
 		};

@@ -1,0 +1,17 @@
+{
+  "name": "@towel/pi-banner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Original Towel wordmark welcome card with theme-driven colors and metallic gradients.",
+  "scripts": {
+    "test": "node tests/run.mjs"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "pi": {
+    "extensions": ["./src/index.ts"]
+  }
+}

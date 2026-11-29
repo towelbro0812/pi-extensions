@@ -1,75 +1,37 @@
-import { FooterComponent, SettingsManager, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ApprovalMode } from "./config.ts";
-import { modeBadge } from "./ui.ts";
+import { MODE_LABELS, modeBadge } from "./ui.ts";
+import { confirmApproval, type ApprovalDetails } from "./confirmation.ts";
 
+const STATUS_KEY = "approval";
+
+// Publish status only; the native footer or a separate footer extension owns layout.
 export function createApprovalFooter(getMode: () => ApprovalMode) {
 	let pendingApprovals = 0;
-	let redrawFooter: (() => void) | undefined;
 
-	function install(ctx: ExtensionContext): void {
-		if (ctx.mode !== "tui") return;
-		const settings = SettingsManager.create(ctx.cwd);
-		ctx.ui.setFooter((tui, theme, footerData) => {
-			// Adapt the public extension context to the fields the native footer reads.
-			const sessionManager = ctx.sessionManager;
-			const footer = new FooterComponent({
-				sessionManager: {
-					getCwd: () => sessionManager.getCwd(),
-					getSessionName: () => sessionManager.getSessionName(),
-					getSessionId: () => sessionManager.getSessionId(),
-					getLeafId: () => sessionManager.getLeafId(),
-					getEntries: () => sessionManager.getEntries(),
-					getEntryCount: () => "getEntryCount" in sessionManager && typeof sessionManager.getEntryCount === "function"
-						? sessionManager.getEntryCount()
-						: sessionManager.getEntries().length,
-				},
-				get model() { return ctx.model; },
-				get state() { return { model: ctx.model, thinkingLevel: ctx.thinkingLevel }; },
-				getContextUsage: () => ctx.getContextUsage(),
-				modelRuntime: {
-					isUsingSubscription: (provider: string) => {
-						const model = ctx.model;
-						return model?.provider === provider && ctx.modelRegistry.isUsingOAuth(model) &&
-							ctx.modelRegistry.getProvider(provider)?.auth?.oauth?.isSubscription === true;
-					},
-				},
-			} as ConstructorParameters<typeof FooterComponent>[0], footerData);
-			footer.setAutoCompactEnabled(settings.getCompactionEnabled());
-			const redraw = () => tui.requestRender();
-			const unsubscribe = footerData.onBranchChange(redraw);
-			redrawFooter = redraw;
-
-			return {
-				render(width: number): string[] {
-					const badge = modeBadge(theme, getMode(), pendingApprovals > 0);
-					const statsWidth = width - visibleWidth(badge) - 1;
-					const [path, , ...statuses] = footer.render(width);
-					if (statsWidth < 1) return [path, truncateToWidth(badge, width), ...statuses];
-					const [, stats = ""] = footer.render(statsWidth);
-					const padding = " ".repeat(Math.max(0, width - visibleWidth(stats) - visibleWidth(badge)));
-					return [path, `${stats}${padding}${badge}`, ...statuses];
-				},
-				invalidate: () => footer.invalidate(),
-				dispose() {
-					unsubscribe();
-					footer.dispose();
-					if (redrawFooter === redraw) redrawFooter = undefined;
-				},
-			};
-		});
+	function redraw(ctx: ExtensionContext): void {
+		if (!ctx.hasUI) return;
+		const mode = getMode();
+		const text = ctx.mode === "tui"
+			? modeBadge(ctx.ui.theme, mode, pendingApprovals > 0)
+			: `[${MODE_LABELS[mode]}]`;
+		ctx.ui.setStatus(STATUS_KEY, text);
 	}
 
-	async function confirm(ctx: ExtensionContext, title: string, message: string): Promise<boolean> {
+	async function confirm(ctx: ExtensionContext, title: string, message: string, details?: ApprovalDetails, onAuto?: () => void): Promise<boolean> {
 		pendingApprovals++;
-		redrawFooter?.();
+		redraw(ctx);
 		try {
-			return await ctx.ui.confirm(title, message, { signal: ctx.signal });
+			return await confirmApproval(ctx, title, message, details, onAuto);
 		} finally {
 			pendingApprovals--;
-			redrawFooter?.();
+			redraw(ctx);
 		}
 	}
 
-	return { install, confirm, redraw: () => redrawFooter?.() };
+	function dispose(ctx: ExtensionContext): void {
+		if (ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, undefined);
+	}
+
+	return { install: redraw, confirm, redraw, dispose };
 }

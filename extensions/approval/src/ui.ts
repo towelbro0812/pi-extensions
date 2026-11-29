@@ -18,10 +18,10 @@ export function settingValue(theme: ApprovalTheme, value: string, selected: bool
 	return theme.fg(color, value);
 }
 
-export function popupFrame(theme: ApprovalTheme, lines: string[], width: number): string[] {
+export function popupFrame(theme: ApprovalTheme, lines: string[], width: number, borderColor: ThemeColor = "border"): string[] {
 	if (width < 4) return lines.map((line) => truncateToWidth(line, width));
 	const contentWidth = width - 4;
-	const border = (text: string) => theme.fg("border", text);
+	const border = (text: string) => theme.fg(borderColor, text);
 	return [
 		border(`╭${"─".repeat(width - 2)}╮`),
 		...lines.map((line) => {

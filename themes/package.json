@@ -1,0 +1,10 @@
+{
+  "name": "@towel/pi-themes",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Blue-gold and blue-silver palettes for Pi and theme-aware extensions.",
+  "pi": {
+    "themes": ["./towel-*.json"]
+  }
+}

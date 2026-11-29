@@ -4,7 +4,9 @@ import { reviewToolCall, scoreNeedsApproval, type ReviewResult } from "./reviewe
 import { classifyReviewError, describeReviewError, ReviewError } from "./review-errors.ts";
 import { quickAssessToolCall } from "./quick-policy.ts";
 
-type Confirm = (title: string, message: string) => Promise<boolean>;
+import type { ApprovalDetails } from "./confirmation.ts";
+
+type Confirm = (title: string, message: string, details?: ApprovalDetails) => Promise<boolean>;
 type Reviewer = (event: ToolCallEvent, ctx: ExtensionContext, threshold: number) => Promise<ReviewResult>;
 
 export interface GateDependencies {
@@ -24,7 +26,7 @@ export async function gateToolCall(
 	const operation = `${event.toolName}\n${JSON.stringify(event.input, null, 2)}`;
 	const ask = async (title: string, reason: string): Promise<boolean> => {
 		if (ctx.signal?.aborted || !confirm) return true;
-		const approved = await confirm(title, `${reason}\n\n${operation}\n\nAllow this operation?`);
+		const approved = await confirm(title, `${reason}\n\n${operation}\n\nAllow this operation?`, { toolName: event.toolName, input: event.input, reason });
 		return ctx.signal?.aborted || !approved;
 	};
 	if (mode === "ask") return ask("ASK · Approval required", "Every tool call requires your approval.");

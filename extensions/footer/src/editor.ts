@@ -1,0 +1,67 @@
+import { CustomEditor, type ExtensionContext, type KeybindingsManager, type Theme } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth, visibleWidth, type EditorTheme, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { metalPainter } from "./appearance.ts";
+const stripAnsi = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, "");
+
+/** Native editing/keybindings with rounded rails and a theme-accent gradient frame. */
+export class ThemedEditor extends CustomEditor {
+	private bottomBorder = "";
+	private framed = false;
+	private paint: (text: string) => string;
+
+	constructor(tui: TUI, editorTheme: EditorTheme, keybindings: KeybindingsManager, getTheme: () => Theme) {
+		super(tui, editorTheme, keybindings, { paddingX: 0, embedWorkingStatus: true });
+		this.paint = (text) => metalPainter(getTheme())(text);
+	}
+
+	// Pi copies its appearance settings after mounting; our frame supplies its own padding.
+	override setPaddingX(_padding: number): void { super.setPaddingX(0); }
+
+	protected override renderBottomBorder(width: number, hiddenLineCount: number): string {
+		this.bottomBorder = super.renderBottomBorder(width, hiddenLineCount);
+		return this.bottomBorder;
+	}
+
+	private roundedBorder(source: string, width: number, top: boolean): string {
+		// Preserve Pi's embedded spinner/status and scroll hint, including their colors.
+		if (top) return `${this.paint("╭")}${source}${this.paint("──╮")}`;
+		const scroll = stripAnsi(source).match(/[↑↓]\s+\d+\s+more/);
+		const label = scroll ? truncateToWidth(`─── ${scroll[0]} `, width - 2, "") : "";
+		return this.paint(`${top ? "╭" : "╰"}${label}${"─".repeat(Math.max(0, width - 2 - visibleWidth(label)))}${top ? "╮" : "╯"}`);
+	}
+
+	override render(width: number): string[] {
+		// Pi assigns thinking/bash colors on mode changes. Reassert only this editor's frame color.
+		this.borderColor = this.paint;
+		// Native wrapping needs two content cells for wide graphemes, plus the cursor cell.
+		this.framed = width >= 7;
+		if (width < 1) return [];
+		if (!this.framed) return super.render(Math.max(3, width)).map((line) => truncateToWidth(line, width, ""));
+		const inner = width - 4;
+		const lines = super.render(inner);
+		// Record the actual native bottom border, not the final row (autocomplete follows it).
+		const bottom = lines.lastIndexOf(this.bottomBorder);
+		const rail = this.paint("│");
+		return lines.map((line, index) => {
+			if (index === 0 || index === bottom) return this.roundedBorder(line, width, index === 0);
+			const content = truncateToWidth(line, inner, "");
+			const fill = " ".repeat(Math.max(0, inner - visibleWidth(content)));
+			return index < bottom ? `${rail} ${content}${fill} ${rail}` : `  ${content}${fill}  `;
+		});
+	}
+
+	override handleMouse(event: TuiMouseEvent) {
+		return super.handleMouse(this.framed ? { ...event, x: event.x - 2, width: event.width - 4 } : event);
+	}
+}
+
+/** Restore only our factory, without clobbering an editor installed later. */
+export function installThemedEditor(ctx: ExtensionContext): () => void {
+	const previous = ctx.ui.getEditorComponent();
+	const factory = (tui: TUI, theme: EditorTheme, keybindings: KeybindingsManager) =>
+		new ThemedEditor(tui, theme, keybindings, () => ctx.ui.theme);
+	ctx.ui.setEditorComponent(factory);
+	return () => {
+		if (ctx.ui.getEditorComponent() === factory) ctx.ui.setEditorComponent(previous);
+	};
+}

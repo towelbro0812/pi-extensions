@@ -6,6 +6,7 @@ import { openApprovalSettings } from "./settings.ts";
 import { reviewToolCall, scoreNeedsApproval } from "./reviewer.ts";
 import { classifyReviewError, describeReviewError, ReviewError } from "./review-errors.ts";
 import { MODE_LABELS } from "./ui.ts";
+import type { ApprovalDetails } from "./confirmation.ts";
 
 const USAGE = "/approval — settings · /approval yolo|auto|ask · /approval check";
 
@@ -35,12 +36,12 @@ export default function approvalModeExtension(pi: ExtensionAPI) {
 		const mode = await openApprovalSettings(ctx, currentMode);
 		if (!mode) return;
 		currentMode = mode;
-		footer.redraw();
+		footer.redraw(ctx);
 	}
 
 	async function setMode(mode: ApprovalMode, ctx: ExtensionContext): Promise<void> {
 		currentMode = mode;
-		footer.redraw();
+		footer.redraw(ctx);
 		try {
 			await persistMode(mode);
 		} catch {
@@ -81,9 +82,14 @@ export default function approvalModeExtension(pi: ExtensionAPI) {
 		footer.install(ctx);
 	});
 
+	pi.on("session_shutdown", (_event, ctx) => footer.dispose(ctx));
+
 	pi.on("tool_call", async (event, ctx) => {
 		if (currentMode === "yolo") return;
-		const confirm = ctx.hasUI ? (title: string, message: string) => footer.confirm(ctx, title, message) : undefined;
+		const confirm = ctx.hasUI ? (title: string, message: string, details?: ApprovalDetails) => footer.confirm(ctx, title, message, details, () => {
+			currentMode = "auto";
+			footer.redraw(ctx);
+		}) : undefined;
 		const shouldBlock = await gateToolCall(event, currentMode, ctx, confirm);
 		if (!shouldBlock) return;
 		return {

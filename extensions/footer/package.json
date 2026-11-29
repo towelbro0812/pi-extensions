@@ -1,0 +1,17 @@
+{
+  "name": "@towel/pi-footer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pi dashboard footer with inline statuses and a theme-accent gradient input frame.",
+  "scripts": {
+    "test": "node tests/run.mjs"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "pi": {
+    "extensions": ["./src/index.ts"]
+  }
+}

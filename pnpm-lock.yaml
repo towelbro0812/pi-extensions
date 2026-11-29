@@ -9,3 +9,7 @@ importers:
   .: {}
 
   extensions/approval: {}
+
+  extensions/banner: {}
+
+  extensions/footer: {}

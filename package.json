@@ -10,7 +10,10 @@
   },
   "pi": {
     "extensions": [
-      "./extensions/approval/src/index.ts"
-    ]
+      "./extensions/approval/src/index.ts",
+      "./extensions/footer/src/index.ts",
+      "./extensions/banner/src/index.ts"
+    ],
+    "themes": ["./themes/towel-*.json"]
   }
 }

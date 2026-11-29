@@ -17,8 +17,10 @@ const jiti = createJiti(import.meta.url, {
 });
 const { normalizeMode, validateRiskThreshold, mergeSettings, getConfigPaths } = await jiti.import("../src/config.ts");
 const { openApprovalSettings, parseThresholdInput } = await jiti.import("../src/settings.ts");
-const { visibleWidth, CURSOR_MARKER } = await jiti.import("@earendil-works/pi-tui");
+const { visibleWidth, CURSOR_MARKER, getKeybindings } = await jiti.import("@earendil-works/pi-tui");
 const { modeBadge, settingValue, popupFrame } = await jiti.import("../src/ui.ts");
+const { createApprovalFooter } = await jiti.import("../src/footer.ts");
+const { confirmApproval, formatApprovalDetails, approvalToolStyle } = await jiti.import("../src/confirmation.ts");
 const { gateToolCall } = await jiti.import("../src/policy.ts");
 const { quickAssessToolCall } = await jiti.import("../src/quick-policy.ts");
 const { parseReview, buildReviewInput, reviewToolCall, scoreNeedsApproval } = await jiti.import("../src/reviewer.ts");
@@ -37,6 +39,133 @@ function context(extra = {}) {
 }
 const decision = (riskScore) => ({ riskScore, reason: "Test reason" });
 const dependencies = (result) => ({ loadThreshold: async () => 70, review: async () => result });
+
+test("approval publishes status without taking footer ownership", async () => {
+	let mode = "auto";
+	const updates = [];
+	const theme = { fg: (color, text) => `${color}:${text}`, bold: (text) => `bold:${text}` };
+	const ctx = context({ hasUI: true, mode: "tui", ui: {
+		theme,
+		setStatus: (key, text) => updates.push([key, text]),
+		custom: async () => {
+			assert.deepEqual(updates.at(-1), ["approval", "bold:warning:[Auto]"]);
+			return true;
+		},
+		setFooter: () => { throw new Error("must not replace footer"); },
+	} });
+	const footer = createApprovalFooter(() => mode);
+	footer.install(ctx);
+	assert.deepEqual(updates.at(-1), ["approval", "success:[Auto]"]);
+	assert.equal(await footer.confirm(ctx, "Allow?", "Test"), true);
+	assert.deepEqual(updates.at(-1), ["approval", "success:[Auto]"]);
+	ctx.ui.custom = async () => { throw new Error("cancelled"); };
+	await assert.rejects(footer.confirm(ctx, "Allow?", "Test"), /cancelled/);
+	assert.deepEqual(updates.at(-1), ["approval", "success:[Auto]"]);
+	mode = "ask";
+	footer.redraw(ctx);
+	assert.deepEqual(updates.at(-1), ["approval", "accent:[ASK]"]);
+	footer.redraw({ ...ctx, mode: "rpc" });
+	assert.deepEqual(updates.at(-1), ["approval", "[ASK]"]);
+	footer.dispose(ctx);
+	assert.deepEqual(updates.at(-1), ["approval", undefined]);
+	const count = updates.length;
+	footer.install({ ...ctx, hasUI: false });
+	assert.equal(updates.length, count);
+});
+
+test("permission popup defaults to allow, scrolls safely, and supports cancellation", async () => {
+	for (const action of ["default", "allow", "escape", "abort"]) {
+		const controller = new AbortController();
+		const theme = { fg: (_color, text) => text, bold: (text) => text };
+		let disposed = false;
+		const ctx = context({ mode: "tui", signal: controller.signal, ui: {
+			custom: async (factory, options) => {
+				assert.equal(options.blocked.kind, "permission");
+				assert.notEqual(options.overlay, true);
+				let result;
+				const view = factory({ terminal: { rows: 22 }, requestRender() {} }, theme, getKeybindings(), (value) => { result = value; });
+				for (const width of [12, 30, 76]) {
+					const rows = view.render(width);
+					assert.ok(rows.length <= 22);
+					for (const row of rows) assert.ok(visibleWidth(row) <= width);
+				}
+				assert.ok(view.render(76).join("\n").includes("[ Allow ]"));
+				view.handleInput("\x1b[6~");
+				if (action === "allow") { view.handleInput("\r"); }
+				else if (action === "abort") controller.abort();
+				else view.handleInput(action === "escape" ? "\x1b" : "\r");
+				view.dispose(); disposed = true;
+				return result;
+			},
+		} });
+		assert.equal(await confirmApproval(ctx, "Auto · Model review", "Reason: review required\n\n" + "operation details\n".repeat(60)), action === "allow" || action === "default");
+		assert.equal(disposed, true);
+	}
+});
+
+test("three approval actions preserve order and only Auto changes the session mode", async () => {
+	for (const action of ["allow", "auto", "deny", "abort"]) {
+		const controller = new AbortController();
+		let changes = 0;
+		const theme = { fg: (_color, text) => text, bold: (text) => text };
+		const ctx = context({ mode: "tui", signal: controller.signal, ui: {
+			custom: async (factory) => {
+				let result;
+				const view = factory({ terminal: { rows: 40 }, requestRender() {} }, theme, getKeybindings(), (value) => { result = value; });
+				const text = view.render(100).join("\n");
+				assert.ok(text.indexOf("Allow") < text.indexOf("Auto for this session"));
+				assert.ok(text.indexOf("Auto for this session") < text.indexOf("Deny"));
+				if (action === "deny") view.handleInput("\x1b[D");
+				if (action === "auto" || action === "abort") view.handleInput("\x1b[C");
+				if (action === "abort") controller.abort();
+				else view.handleInput("\r");
+				view.dispose();
+				return result;
+			},
+		} });
+		assert.equal(await confirmApproval(ctx, "Allow?", "operation", undefined, () => { changes++; }), action === "allow" || action === "auto");
+		assert.equal(changes, action === "auto" ? 1 : 0);
+	}
+});
+
+test("RPC Auto selection changes mode but dismissal does not", async () => {
+	for (const choice of ["Allow", "Auto for this session", "Deny", undefined]) {
+		let changes = 0;
+		const ctx = context({ mode: "rpc", ui: { select: async (_title, choices) => {
+			assert.deepEqual(choices, ["Allow", "Auto for this session", "Deny"]);
+			return choice;
+		} } });
+		assert.equal(await confirmApproval(ctx, "Allow?", "operation", undefined, () => { changes++; }), choice === "Allow" || choice === "Auto for this session");
+		assert.equal(changes, choice === "Auto for this session" ? 1 : 0);
+	}
+});
+
+test("permission tool icons match tool kinds and unknown tools have a fallback", () => {
+	assert.equal(approvalToolStyle("bash").icon, "󰆍");
+	assert.equal(approvalToolStyle("read").icon, "");
+	assert.equal(approvalToolStyle("edit").icon, "");
+	assert.equal(approvalToolStyle("custom-tool").color, "muted");
+});
+
+test("permission parameters are structured fields, including nested edits and multiline content", () => {
+	const rows = formatApprovalDetails({ toolName: "edit", reason: "Needs approval", input: JSON.stringify({ path: "src/main.ts", edits: [{ oldText: "before", newText: "first\nsecond" }], enabled: false, other: null }) });
+	const text = rows.join("\n");
+	assert.ok(text.includes("path: src/main.ts"));
+	assert.ok(text.includes("#1"));
+	assert.ok(text.includes("oldText: before"));
+	assert.ok(text.includes("first\n"));
+	assert.ok(text.includes("enabled: false"));
+	assert.ok(text.includes("other: null"));
+	assert.ok(!text.includes('"path"'));
+});
+
+test("permission confirmation retains plain RPC dialogs",  async () => {
+	let called = false;
+	assert.equal(await confirmApproval(context({ mode: "rpc", ui: { confirm: async (title, message) => {
+		called = true; assert.equal(title, "Allow?"); assert.equal(message, "operation"); return true;
+	} } }), "Allow?", "operation"), true);
+	assert.equal(called, true);
+});
 
 test("canonical names and legacy aliases", () => {
 	for (const [input, expected] of [["YOLO", "yolo"], ["Auto", "auto"], ["ASK", "ask"], ["full", "yolo"], ["rules", "auto"], ["strict", "ask"]]) assert.equal(normalizeMode(input), expected);
@@ -98,7 +227,7 @@ test("policy passes the actual configured threshold to the model's single-score 
 		assert.ok(input.systemPrompt.includes("Program approval threshold: 55 / 100"));
 		assert.ok(input.systemPrompt.includes("IF AND ONLY IF riskScore >="));
 		assert.ok(!input.systemPrompt.includes("requiresApproval"));
-		assert.ok(input.systemPrompt.includes("Always write the reason in English"));
+		assert.ok(input.systemPrompt.includes("language of the latest actual user request"));
 		return { result: async () => ({ stopReason: "stop", content: [{ type: "text", text: JSON.stringify(decision(54)) }] }) };
 	} };
 	assert.equal(await gateToolCall(event, "auto", ctx, undefined, { loadThreshold: async () => 55 }), false);
@@ -244,7 +373,7 @@ function screenDriver(scripts, afterInput = () => {}) {
 
 test("settings cancel discards draft changes and does not write", async () => {
 	let writes = 0;
-	const ctx = settingsContext({ custom: screenDriver([[enter, escape]]) });
+	const ctx = settingsContext({ custom: screenDriver([[" ", escape]]) });
 	const result = await openApprovalSettings(ctx, "auto", {
 		loadThreshold: async () => 70,
 		persist: async () => { writes++; },
@@ -259,10 +388,10 @@ test("TUI settings edit mode, numeric threshold, and project scope before explic
 	let effective = 70;
 	const ctx = settingsContext({
 		custom: screenDriver([[
-			enter, down, enter,
+			" ", down, " ",
 			"\u0015", ..."not a number", enter,
 			"\u0015", ..."45.5", enter,
-			down, enter, down, down, down, enter,
+			down, " ", enter,
 		]], (component) => {
 			if (component.render(76).join("\n").includes("Enter a number from 0 to 100")) sawValidationError = true;
 		}),
@@ -277,9 +406,22 @@ test("TUI settings edit mode, numeric threshold, and project scope before explic
 	assert.equal(sawValidationError, true);
 });
 
+test("tidy-style filtering supports reverse cycling and Space changes before Enter saves", async () => {
+	const writes = [];
+	const ctx = settingsContext({ custom: screenDriver([[
+		"Approval mode", "\u001b[D", " ",
+		...Array(13).fill("\u007f"), "zzzzzz", ...Array(6).fill("\u007f"), "Save scope", " ", enter,
+	]]) });
+	assert.equal(await openApprovalSettings(ctx, "auto", {
+		loadThreshold: async () => 70,
+		persist: async (_cwd, scope, settings) => writes.push({ scope, ...settings }),
+	}), "auto");
+	assert.deepEqual(writes, [{ scope: "project", mode: "auto", riskThreshold: 70 }]);
+});
+
 test("failed settings save does not apply a draft mode", async () => {
 	const ctx = settingsContext({ custom: screenDriver([
-		[enter, down, down, down, down, down, enter],
+		[" ", enter],
 		[escape],
 	]) });
 	const result = await openApprovalSettings(ctx, "auto", {
@@ -291,7 +433,7 @@ test("failed settings save does not apply a draft mode", async () => {
 });
 
 test("saving global settings warns if a project threshold still overrides it", async () => {
-	const ctx = settingsContext({ custom: screenDriver([[down, down, down, down, down, enter]]) });
+	const ctx = settingsContext({ custom: screenDriver([[enter]]) });
 	let read = 0;
 	const result = await openApprovalSettings(ctx, "auto", {
 		loadThreshold: async () => ++read === 1 ? 70 : 30,
@@ -541,7 +683,7 @@ test("English settings render within narrow and wide widths with ANSI styling", 
 		assert.ok(before.includes("APPROVAL"));
 		assert.ok(before.includes("Approval mode"));
 		assert.ok(before.includes("\u001b[32m[Auto]"));
-		component.handleInput(enter);
+		component.handleInput(" ");
 		component.invalidate();
 		assert.ok(component.render(100).join("\n").includes("\u001b[36m[ASK]"));
 		component.handleInput(escape);
@@ -556,7 +698,7 @@ test("popup threshold editing propagates focus and Esc restores the original dra
 		const component = factory({ terminal: { rows: 24 }, requestRender() {} }, plainTheme, {}, resolve);
 		component.focused = true;
 		component.handleInput(down);
-		component.handleInput(enter);
+		component.handleInput(" ");
 		assert.ok(component.render(76).join("\n").includes("RISK THRESHOLD"));
 		assert.ok(component.render(76).join("\n").includes(CURSOR_MARKER));
 		component.focused = false;
@@ -568,9 +710,8 @@ test("popup threshold editing propagates focus and Esc restores the original dra
 		component.handleInput(escape);
 		assert.ok(component.render(76).join("\n").includes("APPROVAL"));
 		assert.match(component.render(76).join("\n"), /Risk threshold[^\n]*70/);
+		component.handleInput(" ");
 		component.handleInput(enter);
-		component.handleInput(enter);
-		for (let i = 0; i < 4; i++) component.handleInput(down);
 		component.handleInput(enter);
 	}) });
 	assert.equal(await openApprovalSettings(ctx, "auto", {
@@ -580,7 +721,7 @@ test("popup threshold editing propagates focus and Esc restores the original dra
 	assert.deepEqual(writes, [{ mode: "auto", riskThreshold: 70 }]);
 });
 
-test("popup adapts to terminal height and keeps the selected Save row visible", async () => {
+test("popup adapts to terminal height and keeps the selected setting visible", async () => {
 	const ctx = settingsContext({ custom: (factory, options) => new Promise((resolve) => {
 		assert.equal(options.overlayOptions.width, 76);
 		assert.equal(options.overlayOptions.margin, 1);
@@ -595,11 +736,11 @@ test("popup adapts to terminal height and keeps the selected Save row visible", 
 			}
 		}
 		terminal.rows = 10;
-		for (let i = 0; i < 5; i++) component.handleInput(down);
-		assert.ok(component.render(40).join("\n").includes("Save & apply"));
+		for (let i = 0; i < 4; i++) component.handleInput(down);
+		assert.ok(component.render(40).join("\n").includes("Review model"));
 		terminal.rows = 24;
 		component.invalidate();
-		assert.ok(component.render(76).join("\n").includes("Save & apply"));
+		assert.ok(component.render(76).join("\n").includes("Review model"));
 		component.handleInput(escape);
 	}) });
 	assert.equal(await openApprovalSettings(ctx, "auto", { loadThreshold: async () => 70 }), undefined);
