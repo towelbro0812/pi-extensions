@@ -8,14 +8,12 @@ const stripAnsi = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, "");
 export class ThemedEditor extends CustomEditor {
 	private bottomBorder = "";
 	private framed = false;
-	private paint: (text: string) => string;
 	private animationTimer: ReturnType<typeof setInterval> | undefined;
 	private animationStarted = 0;
 	private disposed = false;
 
 	constructor(tui: TUI, editorTheme: EditorTheme, keybindings: KeybindingsManager, private getTheme: () => Theme) {
 		super(tui, editorTheme, keybindings, { paddingX: 0, embedWorkingStatus: true });
-		this.paint = (text) => metalPainter(getTheme())(text);
 	}
 
 	override setWorkingStatusIndicator(indicator: Parameters<CustomEditor["setWorkingStatusIndicator"]>[0]): void {
@@ -46,17 +44,20 @@ export class ThemedEditor extends CustomEditor {
 		return this.bottomBorder;
 	}
 
-	private roundedBorder(source: string, width: number, top: boolean): string {
+	private roundedBorder(source: string, width: number, top: boolean, paint: (text: string) => string): string {
 		// Preserve Pi's embedded spinner/status and scroll hint, including their colors.
-		if (top) return `${this.paint("╭")}${source}${this.paint("──╮")}`;
+		if (top) return `${paint("╭")}${source}${paint("──╮")}`;
 		const scroll = stripAnsi(source).match(/[↑↓]\s+\d+\s+more/);
 		const label = scroll ? truncateToWidth(`─── ${scroll[0]} `, width - 2, "") : "";
-		return this.paint(`${top ? "╭" : "╰"}${label}${"─".repeat(Math.max(0, width - 2 - visibleWidth(label)))}${top ? "╮" : "╯"}`);
+		return paint(`╰${label}${"─".repeat(Math.max(0, width - 2 - visibleWidth(label)))}╯`);
 	}
 
 	override render(width: number): string[] {
-		// Pi assigns thinking/bash colors on mode changes. Reassert only this editor's frame color.
-		this.borderColor = this.paint;
+		// Match Pi's Bash-mode prefix rule; ordinary prompts use our metallic accent.
+		const bashMode = this.getText().trimStart().startsWith("!");
+		const theme = this.getTheme();
+		const paint = bashMode ? theme.getBashModeBorderColor() : metalPainter(theme);
+		this.borderColor = paint;
 		// Native wrapping needs two content cells for wide graphemes, plus the cursor cell.
 		this.framed = width >= 7;
 		if (width < 1) return [];
@@ -65,13 +66,13 @@ export class ThemedEditor extends CustomEditor {
 		const lines = super.render(inner);
 		// Record the actual native bottom border, not the final row (autocomplete follows it).
 		const bottom = lines.lastIndexOf(this.bottomBorder);
-		const rail = this.paint("│");
-		const orbit = this.animationTimer
-			? orbitPainter(this.getTheme(), (Date.now() - this.animationStarted) / 2600, width, bottom + 1)
+		const rail = paint("│");
+		const orbit = this.animationTimer && !bashMode
+			? orbitPainter(theme, (Date.now() - this.animationStarted) / 2600, width, bottom + 1)
 			: undefined;
 		return lines.map((line, index) => {
 			if (index === 0 || index === bottom) {
-				const border = this.roundedBorder(line, width, index === 0);
+				const border = this.roundedBorder(line, width, index === 0, paint);
 				return orbit ? repaintBorder(border, index, orbit, index === 0) : border;
 			}
 			const content = truncateToWidth(line, inner, "");

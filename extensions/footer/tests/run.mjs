@@ -163,7 +163,7 @@ function makeEditor() {
 	return new ThemedEditor(tui, getEditorTheme(), new KeybindingsManager(), () => theme);
 }
 
-test("rounded editor keeps theme accent across thinking/bash colors, widths and wide text", () => {
+test("rounded editor keeps theme accent across thinking colors, widths and wide text", () => {
 	const editor = makeEditor();
 	editor.focused = true;
 	editor.setPaddingX(5); // Host appearance copy must not add a second layer of padding.
@@ -176,8 +176,6 @@ test("rounded editor keeps theme accent across thinking/bash colors, widths and 
 		editor.borderColor = theme.getThinkingBorderColor(level);
 		assert.equal(editor.render(60)[0], initial);
 	}
-	editor.borderColor = theme.getBashModeBorderColor();
-	assert.equal(editor.render(60)[0], initial);
 	assert.ok(editor.render(60)[1].includes(CURSOR_MARKER), "preserve the IME cursor marker");
 	for (let width = 0; width <= 140; width++) {
 		for (const row of editor.render(width)) assert.ok(visibleWidth(row) <= width, `width ${width}`);
@@ -185,6 +183,24 @@ test("rounded editor keeps theme accent across thinking/bash colors, widths and 
 	assert.equal(editor.getText(), "hello 中文 🧺");
 	editor.setText(Array.from({ length: 50 }, (_, i) => `line ${i}`).join("\n"));
 	assert.ok(stripAnsi(editor.render(60)[0]).includes("↑"), "preserve scroll hint");
+});
+
+test("shell prefixes switch the full input frame to Bash mode and restore the accent", (t) => {
+	const editor = makeEditor(); t.after(() => editor.dispose());
+	const idleTop = editor.render(60)[0];
+	const bash = theme.getBashModeBorderColor();
+	for (const input of ["!", "!!ls", "  !pwd"]) {
+		editor.setText(input);
+		const rows = editor.render(60);
+		assert.ok(rows[0].startsWith(bash("╭")));
+		assert.ok(rows[1].startsWith(bash("│")));
+		assert.ok(rows.includes(bash(`╰${"─".repeat(58)}╯`)));
+	}
+	editor.setWorkingStatusIndicator({ renderInBorder: () => "⠋ Working...", renderSpinnerInBorder: () => "⠋" });
+	assert.ok(editor.render(60)[0].startsWith(bash("╭")), "orbit must not cover Bash color");
+	editor.setWorkingStatusIndicator(undefined);
+	editor.setText("hello!");
+	assert.equal(editor.render(60)[0], idleTop);
 });
 
 test("existing editor follows gold/silver themes without losing input or embedded status", (t) => {
