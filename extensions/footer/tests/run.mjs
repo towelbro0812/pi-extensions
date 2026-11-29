@@ -21,8 +21,9 @@ const { contextSegment, usageSegments, location } = await jiti.import("../src/di
 const { parseGitStatus } = await jiti.import("../src/git.ts");
 const { default: extension } = await jiti.import("../src/index.ts");
 const { ThemedEditor, installThemedEditor } = await jiti.import("../src/editor.ts");
+const { orbitPainter, repaintBorder } = await jiti.import("../src/orbit.ts");
 const { KeybindingsManager } = await import(pathToFileURL(join(host, "dist/core/keybindings.js")).href);
-const { visibleWidth, CURSOR_MARKER } = await jiti.import("@earendil-works/pi-tui");
+const { visibleWidth, CURSOR_MARKER, colorToRgb, parseColor } = await jiti.import("@earendil-works/pi-tui");
 const stripAnsi = (text) => text.replace(/\x1b\[[0-9;]*m/g, "");
 
 test("layout compacts and sheds optional fields before approval and model", () => {
@@ -109,6 +110,8 @@ test("dashboard renders live model, thinking, context and statuses without timer
 	let rows = footer.render(160).map(stripAnsi);
 	assert.equal(rows.length, 2);
 	assert.ok(rows[0].includes(" main"));
+	assert.ok(footer.render(160)[0].includes(theme.fg("warning", " main")), "branch uses warning rather than link color");
+	assert.ok(footer.render(160)[1].includes(theme.fg("mdLink", "test")), "provider keeps link color");
 	assert.ok(rows[1].includes("test-model · medium"));
 	assert.ok(rows[0].includes("1.0% · 1k/100k"));
 	assert.ok(rows[1].includes("[Auto]"));
@@ -184,18 +187,18 @@ test("rounded editor keeps theme accent across thinking/bash colors, widths and 
 	assert.ok(stripAnsi(editor.render(60)[0]).includes("↑"), "preserve scroll hint");
 });
 
-test("existing editor follows gold/silver themes without losing input or embedded status", () => {
+test("existing editor follows gold/silver themes without losing input or embedded status", (t) => {
 	const gold = loadThemeFromPath(fileURLToPath(new URL("../../../themes/towel-gold.json", import.meta.url)), "truecolor");
 	const silver = loadThemeFromPath(fileURLToPath(new URL("../../../themes/towel-silver.json", import.meta.url)), "truecolor");
 	try {
 		setThemeInstance(gold);
-		const editor = makeEditor(); editor.setText("keep 中文 🧺");
+		const editor = makeEditor(); t.after(() => editor.dispose()); editor.setText("keep 中文 🧺");
 		editor.setWorkingStatusIndicator({ renderInBorder: () => theme.fg("success", "Working..."), renderSpinnerInBorder: () => "⠋" });
 		const first = editor.render(100);
 		setThemeInstance(silver); editor.invalidate(); const second = editor.render(100);
 		assert.notDeepEqual(first, second);
 		assert.deepEqual(first.map(stripAnsi), second.map(stripAnsi));
-		assert.ok(second[0].includes(theme.fg("success", "Working...")), "preserve status styling");
+		assert.ok(stripAnsi(second[0]).includes("Working..."), "preserve status wording while animating its color");
 		assert.equal(editor.getText(), "keep 中文 🧺");
 		const colors = new Set(second.at(-1).match(/\x1b\[(?:38;2;\d+;\d+;\d+|38;5;\d+)m/g));
 		assert.ok(colors.size > 3, "input frame has a gradient");
@@ -210,8 +213,8 @@ test("existing editor follows gold/silver themes without losing input or embedde
 	} finally { setTheme("dark", false); }
 });
 
-test("working status is embedded in the top frame without adding a row", () => {
-	const editor = makeEditor();
+test("working status is embedded in the top frame without adding a row", (t) => {
+	const editor = makeEditor(); t.after(() => editor.dispose());
 	assert.equal(editor.embedWorkingStatus, true);
 	const idleRows = editor.render(80).length;
 	editor.setWorkingStatusIndicator({
@@ -228,6 +231,93 @@ test("working status is embedded in the top frame without adding a row", () => {
 	}
 	editor.setWorkingStatusIndicator(undefined);
 	assert.ok(!stripAnsi(editor.render(80)[0]).includes("Working"));
+});
+
+test("orbit highlight follows all four corners clockwise and preserves border labels", () => {
+	const mock = { appearance: "dark", colors: theme.colors, style: (_text, { fg }) => JSON.stringify(fg) };
+	const peak = orbitPainter(mock, 0, 10, 4)("─", 0, 0);
+	for (const [x, y, position] of [[9, 0, 9], [9, 3, 12], [0, 3, 21], [0, 1, 23]]) {
+		assert.equal(orbitPainter(mock, position / 24, 10, 4)("─", x, y), peak);
+	}
+	assert.equal(orbitPainter(mock, 1, 10, 4)("─", 0, 0), peak, "loop is seamless");
+	const label = theme.fg("success", "⠋ Working...");
+	const border = `╭── ${label} ──╮`;
+	const painted = repaintBorder(border, 0, orbitPainter(theme, 0.2, visibleWidth(border), 4));
+	assert.equal(stripAnsi(painted), stripAnsi(border));
+	assert.ok(painted.includes(label));
+	const calls = [];
+	const labeled = repaintBorder(border, 0, (text, x, y) => { calls.push({ text, x, y }); return text; }, true);
+	assert.equal(stripAnsi(labeled), stripAnsi(border));
+	assert.equal(calls.map(({ text }) => text).join(""), stripAnsi(border));
+	assert.ok(calls.some(({ text }) => text === "⠋"), "spinner also participates");
+	assert.ok(calls.some(({ text }) => text === "W"), "Working label also participates");
+	assert.deepEqual(calls.map(({ x }) => x), Array.from({ length: visibleWidth(border) }, (_, i) => i));
+});
+
+test("orbit adds highlights without darkening the theme accent", () => {
+	for (const appearance of ["dark", "light"]) {
+		for (const hex of ["#D8B66A", "#C1CDDD"]) {
+			const accent = parseColor(hex), base = colorToRgb(accent);
+			const mock = { appearance, colors: { accent }, style: (text, { fg }) => {
+				const actual = colorToRgb(fg);
+				for (const channel of ["r", "g", "b"]) assert.ok(actual[channel] >= base[channel], `${appearance} ${hex} ${channel}`);
+				return text;
+			} };
+			for (let step = 0; step <= 20; step++) {
+				const paint = orbitPainter(mock, step / 20, 80, 4);
+				for (let x = 0; x < 80; x++) { paint("─", x, 0); paint("─", x, 3); }
+			}
+		}
+	}
+});
+
+test("working animation advances, stops on cancellation, and disposes without changing input", (t) => {
+	t.mock.timers.enable({ apis: ["Date", "setInterval"] });
+	let redraws = 0;
+	const tui = { terminal: { rows: 40, columns: 100 }, requestRender: () => redraws++ };
+	const editor = new ThemedEditor(tui, getEditorTheme(), new KeybindingsManager(), () => theme);
+	t.after(() => editor.dispose());
+	editor.focused = true; editor.setText("Keep 中文 🧺 ─│ untouched");
+	const idle = editor.render(80);
+	const indicator = { renderInBorder: () => theme.fg("success", "⠋ Working..."), renderSpinnerInBorder: () => "⠋" };
+	editor.setWorkingStatusIndicator(indicator);
+	const first = editor.render(80);
+	t.mock.timers.tick(350); const second = editor.render(80);
+	assert.ok(redraws >= 6);
+	assert.notDeepEqual(first, second);
+	assert.deepEqual(first.map(stripAnsi), second.map(stripAnsi));
+	assert.ok(stripAnsi(second[0]).includes(stripAnsi(indicator.renderInBorder())));
+	assert.ok(second[1].includes(CURSOR_MARKER));
+	assert.equal(editor.getText(), "Keep 中文 🧺 ─│ untouched");
+	assert.equal(first.length, idle.length);
+	for (let width = 0; width < 140; width++) {
+		for (const row of editor.render(width)) assert.ok(visibleWidth(row) <= width);
+	}
+	editor.setWorkingStatusIndicator(undefined); // Host clears the indicator after Esc or completion.
+	assert.deepEqual(editor.render(80), idle);
+	const stopped = redraws; t.mock.timers.tick(350); assert.equal(redraws, stopped);
+	editor.setWorkingStatusIndicator(indicator); t.mock.timers.tick(140);
+	editor.dispose(); editor.dispose(); const disposed = redraws;
+	t.mock.timers.tick(350); assert.equal(redraws, disposed);
+	editor.setWorkingStatusIndicator(indicator); t.mock.timers.tick(140);
+	assert.equal(redraws, disposed, "disposed editors cannot restart the timer");
+});
+
+test("editor remount and footer cleanup dispose animation timers", (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	let active, redraws = 0;
+	const ctx = { ui: { theme, getEditorComponent: () => active, setEditorComponent: (value) => { active = value; } } };
+	const restore = installThemedEditor(ctx);
+	const factory = active;
+	const tui = { terminal: { rows: 40, columns: 100 }, requestRender: () => redraws++ };
+	const first = factory(tui, getEditorTheme(), new KeybindingsManager());
+	first.setWorkingStatusIndicator({ renderInBorder: () => "Working...", renderSpinnerInBorder: () => "⠋" });
+	t.mock.timers.tick(70);
+	const second = factory(tui, getEditorTheme(), new KeybindingsManager());
+	const replaced = redraws; t.mock.timers.tick(140); assert.equal(redraws, replaced);
+	second.setWorkingStatusIndicator({ renderInBorder: () => "Working...", renderSpinnerInBorder: () => "⠋" });
+	t.mock.timers.tick(70); restore(); const cleaned = redraws;
+	t.mock.timers.tick(140); assert.equal(redraws, cleaned); assert.equal(active, undefined);
 });
 
 test("themed editor keeps native submission, shortcuts, history and undo", () => {

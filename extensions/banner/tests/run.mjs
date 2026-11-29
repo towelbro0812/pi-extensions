@@ -40,6 +40,7 @@ test("both theme JSON files validate through Pi and preserve approved artwork", 
 		assert.equal(colorToHex(palette.colors.text), "#bcc3cf");
 		assert.equal(colorToHex(palette.colors.mdLink), "#89afe3");
 		assert.equal(colorToHex(palette.colors.border), "#b5e2fa");
+		assert.equal(colorToHex(palette.colors.warning), "#e6a05a");
 		assert.deepEqual(renderBanner(LOGO_WIDTH, palette).map(strip), approved);
 	}
 	assert.equal(colorToHex(themes[0].colors.accent), "#d8b66a");

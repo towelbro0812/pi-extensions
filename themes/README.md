@@ -23,7 +23,8 @@ Banner and Footer independently consume the active Pi theme:
 | `text` | Logo body and primary text |
 | `muted` | Supporting information |
 | `dim` | Low-emphasis information |
-| `mdLink` | Blue links and Footer provider/Git labels |
+| `mdLink` | Blue links and Footer provider labels |
+| `warning` | Orange Footer Git branch/modified-file labels and warning messages |
 | `border` | Blue message separators (including pi-tidy's default user-message borders), code/quote borders, and Markdown rules |
 
 To customize the shared metallic color, edit `vars.metal` in the selected JSON. To change the logo/body brightness, edit `vars.text`. Package theme changes require `/reload`.

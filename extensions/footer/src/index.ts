@@ -62,7 +62,7 @@ export default function footerExtension(pi: ExtensionAPI) {
 					const path = location(sm.getCwd());
 					const top: Segment[] = [{ text: theme.fg("accent", singleLine(path)), compact: theme.fg("accent", singleLine(path.split("/").pop() || path)), priority: 9 }];
 					const branch = git?.branch ?? footerData.getGitBranch();
-					if (branch) top.push({ text: theme.fg("mdLink", ` ${singleLine(branch)}`), priority: 5 });
+					if (branch) top.push({ text: theme.fg("warning", ` ${singleLine(branch)}`), priority: 5 });
 					if (git) {
 						const flags = [
 							git.staged && theme.fg("success", `+${git.staged}`), git.modified && theme.fg("warning", `!${git.modified}`),
