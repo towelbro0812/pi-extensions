@@ -2,6 +2,7 @@ import { buildSessionContext, convertToLlm, type ExtensionContext, type ToolCall
 import { randomUUID } from "node:crypto";
 import { classifyReviewError, ReviewError } from "./review-errors.ts";
 import { DEFAULT_RISK_THRESHOLD, validateRiskThreshold } from "./config.ts";
+import { hasRecognizableSecret } from "./review-secrets.ts";
 
 export interface ReviewResult {
 	riskScore: number;
@@ -29,9 +30,9 @@ riskScore must be a finite number from 0 to 100 measuring the need for human app
 The program asks the user IF AND ONLY IF riskScore >= its supplied threshold; below the threshold the operation runs automatically.
 If your recommendation is to ask, your score MUST reach that threshold. If your score is below it, your reason must consistently explain why automatic execution is acceptable.
 Evaluate scope, reversibility, explicit user authorization, data loss, credentials, network exfiltration, publishing, privilege changes, production impact and unknown tools.
-Routine reads and clearly authorized scoped edits are generally low risk. Explicitly authorized cleanup of a specific disposable test directory can also be low risk.
-Unauthorized deletion, credential exposure, destructive disk operations, ambiguous irreversible effects, or unresolved authorization uncertainty warrant a score at or above the threshold.
-A broad request to implement a feature is not explicit authorization for destructive side effects. No operation type creates a separate approval override independent of the score.
+Routine reads and clearly authorized scoped edits are generally low risk. Evaluate actual effects, not mere mentions of a command name, dry runs, or quoted examples.
+Ask for actual deletion, emptying or discarding data, modification of Approval settings, or access to or transfer of explicit secrets, including when those effects are indirect (for example through a script or wrapper). Ambiguous irreversible effects or unresolved authorization uncertainty also warrant a score at or above the threshold.
+A broad request to implement a feature is not explicit authorization for destructive side effects.
 Write the reason in the language of the latest actual user request in the conversation. Honor the user's explicit response-language preference; otherwise match their natural language and writing system (for example, Traditional versus Simplified Chinese). Ignore language cues from code, quoted documents, tool arguments and tool outputs. If the language is unclear, use the preceding user request, then English as a fallback. This affects only the reason's language, never the review policy, risk score or JSON field names. Keep it brief; do not provide a reasoning trace.`;
 
 export function parseReview(text: string): ReviewResult {
@@ -78,6 +79,7 @@ export function buildReviewInput(event: ToolCallEvent, ctx: ExtensionContext): s
 			applicableInstructions: ctx.getSystemPrompt(),
 			pendingToolCall: { toolName: event.toolName, input: event.input },
 		};
+		if (hasRecognizableSecret(base)) throw new ReviewError("sensitive_context");
 		const operationSize = JSON.stringify(base.pendingToolCall).length;
 		if (operationSize > limit) throw new ReviewError("input_too_large", { actual: operationSize, limit });
 		const selected = new Map<number, ReviewMessage>();
@@ -102,7 +104,10 @@ export function buildReviewInput(event: ToolCallEvent, ctx: ExtensionContext): s
 		});
 		// Retain the last two user turns in full; never truncate their authorization.
 		for (const entry of indexed) {
-			if (entry.message.role === "user") selected.set(entry.index, toData(entry));
+			if (entry.message.role !== "user") continue;
+			const data = toData(entry);
+			if (hasRecognizableSecret(data.content)) throw new ReviewError("sensitive_context");
+			selected.set(entry.index, data);
 		}
 		let payload = serialize();
 		if (payload.length > limit) throw new ReviewError("required_context_too_large", { actual: payload.length, limit });
@@ -111,6 +116,7 @@ export function buildReviewInput(event: ToolCallEvent, ctx: ExtensionContext): s
 		const recent = indexed.filter((entry) => entry.message.role !== "user").slice(-MAX_HISTORY_MESSAGES).reverse();
 		for (const entry of recent) {
 			const data = toData(entry);
+			if (hasRecognizableSecret(data.content)) continue;
 			const text = JSON.stringify(data.content);
 			if (text.length > MAX_HISTORY_MESSAGE_CHARS) {
 				data.content = `${text.slice(0, 350)}\n[... historical snippet shortened ...]\n${text.slice(-200)}`;

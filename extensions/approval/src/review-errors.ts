@@ -1,7 +1,7 @@
 export type ReviewErrorCode =
 	"config" | "no_model" | "input_too_large" | "required_context_too_large" | "context_unavailable"
 	| "model_context_limit" | "auth" | "rate_limit" | "provider" | "timeout" | "cancelled"
-	| "invalid_response" | "response_truncated" | "unexpected_tool_call";
+	| "invalid_response" | "response_truncated" | "unexpected_tool_call" | "sensitive_context";
 
 const MESSAGES: Record<ReviewErrorCode, string> = {
 	config: "Invalid settings. Check approval-mode.json and riskThreshold (0–100).",
@@ -9,6 +9,7 @@ const MESSAGES: Record<ReviewErrorCode, string> = {
 	input_too_large: "The full tool input exceeds the review budget. Commands are never truncated for automatic approval.",
 	required_context_too_large: "Required user messages or instructions exceed the review budget. Manual approval is needed to avoid losing constraints.",
 	context_unavailable: "Could not build conversation context for the active branch.",
+	sensitive_context: "Required review input appears to contain a credential. It was not sent to the review model.",
 	model_context_limit: "The model rejected the context size. Use a larger-context model or shorten the conversation.",
 	auth: "Model authentication or permissions failed. Check /login and provider settings.",
 	rate_limit: "The model hit a rate or quota limit. Retry later or check your provider quota.",

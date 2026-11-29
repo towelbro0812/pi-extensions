@@ -61,7 +61,7 @@ async function writeConfig(path: string, config: Config): Promise<void> {
 async function loadConfigs(cwd: string): Promise<{ project: Config; global: Config }> {
 	if (!existsSync(GLOBAL_CONFIG)) {
 		await writeConfig(GLOBAL_CONFIG, {
-			defaultMode: "yolo",
+			defaultMode: "auto",
 			riskThreshold: DEFAULT_RISK_THRESHOLD,
 			description: "Approval modes: YOLO / Auto / ASK",
 		});
@@ -74,7 +74,7 @@ export async function loadMode(cwd: string, flag: unknown): Promise<ApprovalMode
 	const { project, global } = await loadConfigs(cwd);
 	return normalizeMode(flag) ?? normalizeMode(project.mode) ?? normalizeMode(project.approvalMode) ??
 		normalizeMode(project.defaultMode) ?? normalizeMode(global.mode) ?? normalizeMode(global.approvalMode) ??
-		normalizeMode(global.defaultMode) ?? "yolo";
+		normalizeMode(global.defaultMode) ?? "auto";
 }
 
 export async function loadRiskThreshold(cwd: string): Promise<number> {
