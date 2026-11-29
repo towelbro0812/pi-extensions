@@ -1,0 +1,8 @@
+node_modules/
+.pi/
+.env
+.env.*
+*.log
+*.tsbuildinfo
+.DS_Store
+desktop.ini

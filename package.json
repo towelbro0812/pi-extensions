@@ -1,0 +1,16 @@
+{
+  "name": "towel-pi",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Personal, independently usable Pi extensions in one GitHub collection.",
+  "packageManager": "pnpm@11.4.0",
+  "scripts": {
+    "test": "pnpm -r --if-present test"
+  },
+  "pi": {
+    "extensions": [
+      "./extensions/approval/src/index.ts"
+    ]
+  }
+}

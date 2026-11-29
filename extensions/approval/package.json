@@ -1,0 +1,17 @@
+{
+  "name": "@towel/pi-approval",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Layered tool approvals for Pi with YOLO, Auto, ASK and popup settings.",
+  "scripts": {
+    "test": "node tests/run.mjs"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "pi": {
+    "extensions": ["./src/index.ts"]
+  }
+}
